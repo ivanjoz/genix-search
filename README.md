@@ -331,6 +331,11 @@ advance.
   `pan`: keys one letter or `es` apart, in the same slot, at no extra request.
 * **Typos**, opt-in (`Request.Fuzzy`): 1 edit for words of 4–7 letters, 2 for
   8 or more, searched only inside the word's own slot.
+* **Words of the same root**, opt-in (`Request.Stem`): `contar flores` finds
+  "Conteo de flores", `regular presiones` "Regulación de presiones". A root
+  word shares the first 4 letters and at least half of the word, earns less
+  than the word itself, and lives in the word's own slot: no extra request.
+  It finds more, and also more noise, so it is off by default.
 * **Accents and repeated letters.** `á` → `a`, `buenooo` → `bueno` (`ll` is
   kept: `pollo` is not `polo`). `ñ` folds to `n` unless it is configured as
   one of the two extra letters. `sin` is not a stopword: "sin gluten" is not

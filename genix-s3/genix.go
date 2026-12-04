@@ -252,6 +252,7 @@ type QueryRequest struct {
 	Limit  uint32 `cb:"2"`
 	Offset uint32 `cb:"3"`
 	Fuzzy  bool   `cb:"4"`
+	Stem   bool   `cb:"5"`
 }
 
 // QueryHit is one result on the wire.
@@ -276,7 +277,7 @@ func (s *Searcher) Serve(ctx context.Context, body []byte) ([]byte, error) {
 		return nil, fmt.Errorf("genix: request: %w", err)
 	}
 
-	resp, err := s.Search(ctx, Request{Query: req.Query, Limit: int(req.Limit), Offset: int(req.Offset), Fuzzy: req.Fuzzy})
+	resp, err := s.Search(ctx, Request{Query: req.Query, Limit: int(req.Limit), Offset: int(req.Offset), Fuzzy: req.Fuzzy, Stem: req.Stem})
 	if err != nil {
 		return nil, err
 	}

@@ -379,6 +379,61 @@ func TestNearWords(t *testing.T) {
 	}
 }
 
+// TestStem: with Request.Stem a word also finds the words of its root, below
+// the word itself; without it, nothing changes.
+func TestStem(t *testing.T) {
+	docs := []collection.Doc{
+		{ID: 1, Text: "Conteo de flores"},
+		{ID: 2, Text: "Día a contar"},
+		{ID: 3, Text: "Contaminación física"},
+		{ID: 4, Text: "Medición de humedad"},
+		{ID: 5, Text: "Flores por planta"},
+		{ID: 6, Text: "Control de plagas"},
+		{ID: 7, Text: "Consumo de agua"},
+	}
+
+	f := newFixture(t, normalize.Default, docs)
+	e := f.engine(DefaultOptions())
+
+	stem := func(q string) []Hit {
+		t.Helper()
+
+		resp, err := e.Search(context.Background(), Request{Query: q, Limit: 10, Stem: true})
+		if err != nil {
+			t.Fatalf("%q: %v", q, err)
+		}
+
+		return resp.Hits
+	}
+
+	// Without Stem, contar does not find conteo, nor medir medición.
+	if got := ids(search(t, e, "contar flores", false).Hits); got[0] == 1 {
+		t.Errorf("contar flores without stem: %v", got)
+	}
+
+	if got := search(t, e, "medir", false).Hits; len(got) != 0 {
+		t.Errorf("medir without stem: %v", got)
+	}
+
+	if got := ids(stem("contar flores")); got[0] != 1 {
+		t.Errorf("contar flores: %v, want 1 first", got)
+	}
+
+	if got := ids(stem("flores contar")); got[0] != 1 {
+		t.Errorf("flores contar: %v, want 1 first", got)
+	}
+
+	if got := ids(stem("medir")); !slices.Equal(got, []uint32{4}) {
+		t.Errorf("medir: %v, want [4]", got)
+	}
+
+	// The word itself first; then its root (cont…), never con… alone.
+	got := ids(stem("contar"))
+	if got[0] != 2 || !slices.Contains(got, 1) || !slices.Contains(got, 3) || !slices.Contains(got, 6) || slices.Contains(got, 7) {
+		t.Errorf("contar: %v, want 2 first, then 1, 3 and 6, not 7", got)
+	}
+}
+
 // TestRepeatedWords: a word typed twice counts once.
 func TestRepeatedWords(t *testing.T) {
 	docs := []collection.Doc{{ID: 1, Text: "Polo rojo"}, {ID: 2, Text: "Polo azul"}, {ID: 3, Text: "Camisa roja"}}
@@ -798,7 +853,9 @@ func TestConcurrent(t *testing.T) {
 // bruteWords are the words of the random documents: few, so that lists are
 // long and words expand.
 var bruteWords = []string{"polo", "polera", "pollo", "spiderman", "rojo", "azul", "chocolate", "chocolatera", "chocolatina",
-	"agua", "mineral", "pack", "leche", "entera", "desnatada", "refrigerado", "refrigerante", "x", "l", "m", "ca", "casa", "cama"}
+	"agua", "mineral", "pack", "leche", "entera", "desnatada", "refrigerado", "refrigerante", "x", "l", "m", "ca", "casa", "cama",
+	// Words of one root, for Stem: conteo and contadora share "cont" with contar.
+	"contar", "conteo", "contadora"}
 
 func bruteText(r *rand.Rand) string {
 	n := 1 + r.IntN(12)
@@ -1021,15 +1078,21 @@ func TestMatchesBruteForce(t *testing.T) {
 				}
 
 				fuzzy := i%7 == 0
+				stem := i%3 == 1
 
-				resp, err := e.Search(ctx, Request{Query: q, Limit: 10, Offset: offset, Fuzzy: fuzzy})
+				resp, err := e.Search(ctx, Request{Query: q, Limit: 10, Offset: offset, Fuzzy: fuzzy, Stem: stem})
 				if err != nil {
 					t.Fatalf("%q: %v", q, err)
 				}
 
-				want := ref.top(Parse(normalize.Default, q), offset, 10, fuzzy)
+				parsed := Parse(normalize.Default, q)
+				if stem {
+					parsed = parsed.WithStem()
+				}
+
+				want := ref.top(parsed, offset, 10, fuzzy)
 				if !slices.Equal(resp.Hits, want) {
-					t.Fatalf("%q offset %d fuzzy %v:\n engine %v\n brute  %v", q, offset, fuzzy, resp.Hits, want)
+					t.Fatalf("%q offset %d fuzzy %v stem %v:\n engine %v\n brute  %v", q, offset, fuzzy, stem, resp.Hits, want)
 				}
 
 				if resp.Stats.Deep > 0 {

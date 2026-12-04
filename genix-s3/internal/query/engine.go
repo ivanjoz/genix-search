@@ -63,6 +63,11 @@ type Request struct {
 	Limit  int
 	Offset int
 	Fuzzy  bool
+	// Stem also matches the words of each word's root, with fewer points:
+	// "contar flores" finds "Conteo de flores". A root shares at least
+	// RootMinLetters letters and half of the word, so it lives in the word's
+	// own bucket: no extra request.
+	Stem bool
 }
 
 // Hit is one result: the document, its origin and its ID in it, which the
@@ -177,6 +182,9 @@ const (
 func (e *Engine) Search(ctx context.Context, req Request) (Response, error) {
 	start := time.Now()
 	q := Parse(e.norm, req.Query)
+	if req.Stem {
+		q = q.WithStem()
+	}
 
 	var resp Response
 	var c counters

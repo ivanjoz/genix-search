@@ -33,6 +33,22 @@ const (
 	NearExtra      = 2
 	NearMinLetters = 3
 
+	// With Request.Stem, a word that shares the first letters of the term and
+	// then differs (a root word: "conteo" for "contar", "medicion" for
+	// "medir") also matches. The shared prefix must have RootMinLetters or
+	// more and at least half of the term's letters, so "con" never matches
+	// "contar". It earns the letters it shares, less RootPenalty: below the
+	// prefix the user could have typed, as a guess on the ending ("cont" is
+	// 10, the prefix cont* 14, a near word 14, the exact word 27).
+	//
+	// Tuned on 56 queries over 15 873 names of an agricultural forms
+	// catalogue (verbs for nouns: "contar flores" for "Conteo flores"): with 4
+	// letters the verbs found their form first in 25 of 27 against 13 without
+	// Stem, and 17 of 27 with 5; the penalty, from 0 to 12, changed no first
+	// result, since the document that covers more words wins either way.
+	RootMinLetters = 4
+	RootPenalty    = 4
+
 	// The group: a signature earns GroupSegment per segment of the query and
 	// GroupFull more when it is the document's whole signature; a term
 	// matched only by a group word earns GroupWord. The group adds the best
@@ -73,12 +89,16 @@ const (
 	prefixMatch
 	longerMatch  // a near word with letters the term lacks: "panes" for "pan"
 	shorterMatch // a near word that lacks letters of the term: "bolsa" for "bolsas"
+	rootMatch    // with Stem, a word of the same root: "conteo" for "contar"
 	fuzzyMatch
 	groupWordMatch // only through a group word
 )
 
 // near reports a match of a near word, whose dist is the letters of difference.
 func (k matchKind) near() bool { return k == longerMatch || k == shorterMatch }
+
+// graded reports a kind whose matches differ by dist, the closest kept.
+func (k matchKind) graded() bool { return k.near() || k == rootMatch || k == fuzzyMatch }
 
 // keyKind is how a key matches a term, before the tail is known: exactKey
 // becomes exactMatch or stemMatch by the tail of each posting.
@@ -90,6 +110,7 @@ const (
 	prefixKey
 	longerKey
 	shorterKey
+	rootKey
 	fuzzyKey
 	groupKey
 )
@@ -163,6 +184,10 @@ func (t *Term) classifyKey(k key5.Key, fuzzy bool, scratch []uint8) (keyKind, ui
 		return kind, d
 	}
 
+	if d, ok := t.rootKey(k); ok {
+		return rootKey, d
+	}
+
 	if fuzzy && !t.Explicit && !t.Number && !k.IsNumber() && k.Slot() == t.Token.Key.Slot() {
 		budget := fuzzyBudget(len(t.Text))
 		if budget == 0 {
@@ -228,6 +253,39 @@ func (t *Term) nearKey(k key5.Key) (keyKind, uint8) {
 	return kind, uint8(d)
 }
 
+// rootKey reports a root word of a Stem term: a word key that shares its
+// first rootLetters or more letters with the term and is neither the term,
+// nor a near word, nor (for the open word) one of its prefixes; classifyKey
+// tries those first. dist is the letters of the term, up to the 8 of a key,
+// that the word does not share. The shared letters are more than 2, so the
+// word is in the term's own slot, which the query reads anyway: a root costs
+// no request. A key keeps 8 letters, so its tail does not matter: the word
+// matches by its first letters whatever follows.
+func (t *Term) rootKey(k key5.Key) (uint8, bool) {
+	if !t.Stem || t.Explicit || t.Number || k.IsNumber() || k.Space() != key5.SpaceWord {
+		return 0, false
+	}
+
+	n := min(len(t.Units), key5.MaxUnits)
+	shared := 0
+
+	for shared < min(n, k.Len()) && k.Unit(shared) == t.Units[shared] {
+		shared++
+	}
+
+	if shared < rootLetters(len(t.Units)) {
+		return 0, false
+	}
+
+	return uint8(n - shared), true
+}
+
+// rootLetters is the fewest letters a root word must share with a term of n
+// letters: RootMinLetters, and at least half of them.
+func rootLetters(n int) int {
+	return min(max(RootMinLetters, (n+1)/2), key5.MaxUnits)
+}
+
 // resolve turns a key match into a match of one posting.
 func (t *Term) resolve(kind keyKind, tail uint8) matchKind {
 	switch kind {
@@ -248,6 +306,8 @@ func (t *Term) resolve(kind keyKind, tail uint8) matchKind {
 		return longerMatch
 	case shorterKey:
 		return shorterMatch
+	case rootKey:
+		return rootMatch
 	case fuzzyKey:
 		return fuzzyMatch
 	case groupKey:
@@ -271,7 +331,7 @@ func (m *termMatch) add(kind matchKind, dist, pos uint8) {
 	case m.kind == noMatch || kind < m.kind:
 		m.kind, m.dist, m.positions = kind, dist, append(m.positions[:0], pos)
 	case kind > m.kind:
-	case kind == fuzzyMatch || kind.near():
+	case kind.graded():
 		if dist < m.dist || (dist == m.dist && pos < m.positions[0]) {
 			m.dist, m.positions[0] = dist, pos
 		}
@@ -401,11 +461,21 @@ func termPoints(t *Term, m *termMatch) uint32 {
 		return letterPoints(t.letters())
 	case longerMatch, shorterMatch:
 		return nearPoints(t, m.kind, m.dist)
+	case rootMatch:
+		return rootPoints(t, m.dist)
 	case fuzzyMatch:
 		return letterPoints(t.letters() - int(m.dist))
 	}
 
 	return 0
+}
+
+// rootPoints is what a root word earns: the letters it shares with the term,
+// less RootPenalty. dist is the letters of the term it does not share.
+func rootPoints(t *Term, dist uint8) uint32 {
+	shared := letterPoints(t.letters() - int(dist))
+
+	return shared - min(shared, RootPenalty)
 }
 
 // nearPoints is what a near word earns: the letters it shares with the term,

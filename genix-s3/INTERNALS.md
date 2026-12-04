@@ -1042,6 +1042,7 @@ Better kinds first; a document keeps the best per term.
 | prefix | a key in the term's prefix range |
 | longer | a near word with letters the term lacks (`panes` for `pan`) |
 | shorter | a near word lacking letters of the term (`bolsa` for `bolsas`) |
+| root | with `Request.Stem`, a word of the same root (`conteo` for `contar`, §17.5) |
 | fuzzy | a typo (§17.4) |
 | group word | only through a group word of the document's group |
 
@@ -1086,6 +1087,36 @@ with the query's prefixes of `8 − budget` to `8 + budget` letters, keeping
 the best (`chocoate` is 1 edit from `chocolat`). Typos are looked for only in
 the term's own slot: **there are no typos in the first two letters**.
 
+### 17.5 Root words (`Stem`)
+
+Only with `Request.Stem` (off by default). A key is a **root word** of a word
+term when it is not the term's exact key, a prefix of the open word or a
+near word (those are tried first), and:
+
+- neither is a number, the term is not an explicit prefix, the key is a word
+  (space 0);
+- it shares with the term its first `max(RootMinLetters, ⌈n/2⌉)` letters or
+  more, n being the term's letters (at most 8): `contar` shares `cont` with
+  `conteo`, `control` and `contaminacion`, but `con` alone is not enough.
+
+Its `dist` is the term's letters (up to 8) it does not share, and it earns
+`letterPoints(shared) − RootPenalty`: below the prefix the user could have
+typed and below a near word. Its tail does not matter: the shared letters are
+all in the key. Root words count in the term's DF and as found (no typos
+then), and are planned with the near words, closest first, within the
+prefix budget. A root shares more than 2 letters, so it is in the term's own
+slot: **it costs no request**. A document matched by a root word through an
+expanded word's head ranks like a prefix: every posting earns the same.
+
+Measured: on 56 queries over 15 873 form and field names of an agricultural
+catalogue, the verb queries ("contar flores" for "Conteo flores", "evaluar
+colmenas", "regular presiones") found their form first in 25 of 27 against 13
+without `Stem`, with the exact-word controls unchanged (18 of 18) and the same
+GETs and bytes (3.1 GETs, 13 KB cold), 25 % more candidates. On the product
+benchmark it leaves S@1 and MRR equal, but raises false hits in the top 10
+from 0.02 to 0.06, and 3 of the 10 negative queries return something: that is
+why it is opt-in.
+
 ---
 
 ## 18. Ranking
@@ -1102,6 +1133,8 @@ not order.
 | `LetterNext` | 3 | each further letter that matches, up to the 8th (a number counts its digits) |
 | `WordFull` | 7 | the whole word: same key and same tail |
 | `LetterExtra` | 3 | subtracted per letter of difference with a near word |
+| `RootMinLetters` | 4 | fewest letters a root word shares with the term (and at least half of them) |
+| `RootPenalty` | 4 | subtracted from the shared letters of a root word |
 | `GroupSegment` | 4 | each segment of a matching signature |
 | `GroupFull` | 2 | the signature is the document's whole signature |
 | `GroupWord` | 4 | each term matched only by a group word |

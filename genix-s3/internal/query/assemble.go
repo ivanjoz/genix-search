@@ -255,6 +255,9 @@ func headBounds(t *Term, u use, exp *bucket.Expansion, idf uint32) []ranked {
 		bound(all, GroupWord, false)
 	case u.kind == prefixKey:
 		bound(all, stem, true)
+	case u.kind == rootKey:
+		// Every posting of a root word matches alike, whatever its tail.
+		bound(all, rootPoints(t, u.dist), true)
 	case u.kind.near():
 		// Read through its head only under 8 letters: no tails (planQuery).
 		kind := longerMatch

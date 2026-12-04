@@ -31,7 +31,7 @@ commands:
   build   -csv FILE               create the collection from FILE: one name per
                                   line (ID = line number, origin 0), or
                                   "ref<TAB>text" or "ref<TAB>text<TAB>group" lines
-  query   [-limit N] [-fuzzy] [-csv FILE] TERMS...
+  query   [-limit N] [-fuzzy] [-stem] [-csv FILE] TERMS...
                                   print the ranked IDs; -csv looks the names up in
                                   FILE, the way the application uses its database
   put     REF TEXT... [@ GROUP...]
@@ -75,6 +75,7 @@ func main() {
 	csv := flags.String("csv", "", "catalogue file")
 	limit := flags.Int("limit", 10, "results")
 	fuzzy := flags.Bool("fuzzy", false, "tolerate typos")
+	stem := flags.Bool("stem", false, "also match the words of each word's root (contar → conteo)")
 	minIndex := flags.Int("min-index-docs", plog.DefaultMinIndexDocs, "documents below which there is no index, only p.log")
 	grouping := flags.String("grouping", "es100", "how the writers group the buckets: es100 or none")
 	keepStopwords := flags.Bool("keep-stopwords", false, "index and match the stopwords too")
@@ -96,7 +97,7 @@ func main() {
 	case "build":
 		err = cmdBuild(ctx, e, *csv)
 	case "query":
-		err = cmdQuery(ctx, e, *csv, *limit, *fuzzy, flags.Args())
+		err = cmdQuery(ctx, e, *csv, query.Request{Limit: *limit, Fuzzy: *fuzzy, Stem: *stem}, flags.Args())
 	case "put":
 		err = cmdPut(ctx, e, flags.Args())
 	case "del":
@@ -245,7 +246,7 @@ func cmdBuild(ctx context.Context, e env, path string) error {
 	return nil
 }
 
-func cmdQuery(ctx context.Context, e env, csv string, limit int, fuzzy bool, terms []string) error {
+func cmdQuery(ctx context.Context, e env, csv string, req query.Request, terms []string) error {
 	names := map[docid.Key]string{}
 
 	if csv != "" {
@@ -261,7 +262,9 @@ func cmdQuery(ctx context.Context, e env, csv string, limit int, fuzzy bool, ter
 
 	engine := query.New(e.store, e.col, e.norm, query.DefaultOptions())
 
-	resp, err := engine.Search(ctx, query.Request{Query: strings.Join(terms, " "), Limit: limit, Fuzzy: fuzzy})
+	req.Query = strings.Join(terms, " ")
+
+	resp, err := engine.Search(ctx, req)
 	if err != nil {
 		return err
 	}

@@ -263,7 +263,7 @@ func (p *readPlan) addNear(t *Term, term int, source indexSource, budget int64, 
 		return false
 	}
 
-	var longer, shorter []candidate
+	var longer, shorter, root []candidate
 	var scratch [key5.MaxUnits]uint8
 
 	for j := range x.Words {
@@ -274,6 +274,8 @@ func (p *readPlan) addNear(t *Term, term int, source indexSource, budget int64, 
 			longer = append(longer, candidate{x: x, w: w, dist: d})
 		case shorterKey:
 			shorter = append(shorter, candidate{x: x, w: w, dist: d})
+		case rootKey:
+			root = append(root, candidate{x: x, w: w, dist: d})
 		default:
 			continue
 		}
@@ -289,7 +291,13 @@ func (p *readPlan) addNear(t *Term, term int, source indexSource, budget int64, 
 		p.approx = true
 	}
 
-	return len(longer)+len(shorter) > 0
+	// Root words (Stem) go last and closest first: the most letters shared.
+	// They are forced only when the term has nothing better.
+	if len(root) > 0 && p.within(root, budget, term, rootKey, true, force && len(longer)+len(shorter) == 0) {
+		p.approx = true
+	}
+
+	return len(longer)+len(shorter)+len(root) > 0
 }
 
 // addGroupWords adds the group words a term matches: its own, and as a

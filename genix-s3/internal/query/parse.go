@@ -21,6 +21,9 @@ type Term struct {
 	Position int  // in the query, for the query-position bonus
 	Auto     bool // the last word: also matches as a prefix
 	Explicit bool // `foo*`: matches only as a prefix, and is required
+	// Stem: the term also matches the words of its root (Request.Stem):
+	// "contar" finds "conteo". Set on word terms by WithStem.
+	Stem bool
 	// Conts are the keys of a one-letter term: its continuation of every
 	// host word of the query. "m talla" looks for
 	// talla›m. Nil for any other term.
@@ -235,6 +238,17 @@ func newTerm(text string, position int) Term {
 	}
 
 	return t
+}
+
+// WithStem makes every word term of the query match the words of its root
+// too (Request.Stem). Letters, numbers, `foo*` and signatures do not change.
+func (p Parsed) WithStem() Parsed {
+	for i := range p.Terms {
+		t := &p.Terms[i]
+		t.Stem = !t.virtual() && !t.letter() && !t.Explicit && !t.Number
+	}
+
+	return p
 }
 
 // Empty reports a query with nothing to match.
